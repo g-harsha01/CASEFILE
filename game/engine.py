@@ -1,6 +1,6 @@
 
 from dataclasses import dataclass, field
-
+import time
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,12 @@ class GameState:
     hints_used: int = 0
     score: int = 0
 
+    started_at: float | None = None
+    completed_at: float | None = None
+    time_limit_seconds: int = 600
+
     completed: bool = False
+    failed: bool = False
 
 
 def start_case(case: Case) -> GameState:
@@ -41,14 +46,57 @@ def start_case(case: Case) -> GameState:
         raise ValueError("Starting puzzle does not exist.")
 
     return GameState(
-        available_puzzle_ids={case.starting_puzzle_id}
+        available_puzzle_ids={case.starting_puzzle_id},
+        started_at=time.monotonic()
     )
+
+def check_time_expiry(state: GameState) -> bool:
+    if state.completed or state.failed:
+        return state.failed
+
+    if state.started_at is None:
+        return False
+
+    now = time.monotonic()
+
+    if now - state.started_at >= state.time_limit_seconds:
+        state.failed = True
+        state.completed_at = now
+        return True
+
+    return False
+
+def get_elapsed_time(state: GameState) -> float:
+    check_time_expiry(state)
+
+    if state.started_at is None:
+        return 0.0
+
+    end_time = (
+        state.completed_at
+        if state.completed_at is not None
+        else time.monotonic()
+    )
+
+    return end_time - state.started_at
+
+
+def get_remaining_time(state: GameState) -> int:
+    remaining = state.time_limit_seconds - get_elapsed_time(state)
+    return max(0, int(remaining))
+
+def is_time_expired(state: GameState) -> bool:
+
+    return get_remaining_time(state) <= 0
 
 def request_hint(
     case: Case,
     state: GameState,
     puzzle_id: str
 ) -> str:
+
+    if check_time_expiry(state):
+        return "time_expired"
 
     if puzzle_id not in case.puzzles:
         raise ValueError("Puzzle does not exist.")
@@ -83,11 +131,17 @@ def submit_answer(
     answer: str
 ) -> str:
 
+    if check_time_expiry(state):
+        return "time_expired"
+    
     if puzzle_id not in case.puzzles:
         raise ValueError("Puzzle does not exist.")
 
     if state.completed:
         return "case_completed"
+
+    if is_time_expired(state):
+        return "time_expired"
 
     if puzzle_id not in state.available_puzzle_ids:
         return "locked"
@@ -109,6 +163,21 @@ def submit_answer(
 
     if len(state.solved_puzzle_ids) == len(case.puzzles):
         state.completed = True
+        state.completed_at = time.monotonic()
         return "case_completed"
-
+    
     return "correct"
+
+
+def get_performance_summary(state: GameState) -> dict:
+    return {
+        "status": (
+            "completed" if state.completed
+            else "failed" if state.failed
+            else "in_progress"
+        ),
+        "score": state.score,
+        "attempts": state.attempts,
+        "hints_used": state.hints_used,
+        "time_taken_seconds": round(get_elapsed_time(state)),
+    }
