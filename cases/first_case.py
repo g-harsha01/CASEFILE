@@ -3,7 +3,12 @@ from game.engine import Case, Puzzle
 
 
 first_case = Case(
+    id="missing_researcher",
     title="The Missing Researcher",
+    description="Trace a researcher's disappearance through facility records and archived messages.",
+    briefing="Dr. Elias Voss has disappeared from the facility. Examine the investigation files and follow the evidence.",
+    difficulty="Intermediate",
+    estimated_minutes=10,
 
     initial_clue=(
         "Where numbers become names, "
@@ -11,6 +16,7 @@ first_case = Case(
     ),
 
     starting_puzzle_id="research_notes",
+    final_solution="Dr. Mira Sen helped Dr. Elias Voss leave the facility.",
 
     puzzles={
 

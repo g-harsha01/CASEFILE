@@ -1,6 +1,7 @@
 
 from dataclasses import dataclass, field
 import time
+import uuid
 
 
 @dataclass(frozen=True)
@@ -16,10 +17,17 @@ class Puzzle:
 
 @dataclass(frozen=True)
 class Case:
+    id: str
     title: str
+    description: str
+    briefing: str
+    difficulty: str
+    estimated_minutes: int
     initial_clue: str
     starting_puzzle_id: str
     puzzles: dict[str, Puzzle]
+    final_solution: str
+    time_limit_seconds: int = 600
 
 
 @dataclass
@@ -36,6 +44,10 @@ class GameState:
     started_at: float | None = None
     completed_at: float | None = None
     time_limit_seconds: int = 600
+    elapsed_before_current_start: float = 0.0
+    paused: bool = False
+    paused_remaining_seconds: float | None = None
+    run_id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     completed: bool = False
     failed: bool = False
@@ -47,19 +59,21 @@ def start_case(case: Case) -> GameState:
 
     return GameState(
         available_puzzle_ids={case.starting_puzzle_id},
-        started_at=time.monotonic()
+        started_at=time.monotonic(),
+        time_limit_seconds=case.time_limit_seconds,
     )
 
 def check_time_expiry(state: GameState) -> bool:
     if state.completed or state.failed:
         return state.failed
 
-    if state.started_at is None:
+    if state.paused or state.started_at is None:
         return False
 
     now = time.monotonic()
 
-    if now - state.started_at >= state.time_limit_seconds:
+    elapsed = state.elapsed_before_current_start + now - state.started_at
+    if elapsed >= state.time_limit_seconds:
         state.failed = True
         state.completed_at = now
         return True
@@ -70,7 +84,7 @@ def get_elapsed_time(state: GameState) -> float:
     check_time_expiry(state)
 
     if state.started_at is None:
-        return 0.0
+        return state.elapsed_before_current_start
 
     end_time = (
         state.completed_at
@@ -78,10 +92,45 @@ def get_elapsed_time(state: GameState) -> float:
         else time.monotonic()
     )
 
-    return end_time - state.started_at
+    return state.elapsed_before_current_start + max(0.0, end_time - state.started_at)
+
+
+def pause_case(state: GameState) -> bool:
+    """Freeze an active timer and keep its exact remaining fractional seconds."""
+    if state.completed or state.failed or state.paused:
+        return False
+
+    if check_time_expiry(state):
+        return False
+
+    if state.started_at is None:
+        return False
+
+    now = time.monotonic()
+    elapsed_this_segment = max(0.0, now - state.started_at)
+    state.elapsed_before_current_start += elapsed_this_segment
+    state.paused_remaining_seconds = max(
+        0.0, state.time_limit_seconds - state.elapsed_before_current_start
+    )
+    state.started_at = None
+    state.paused = True
+    return True
+
+
+def resume_case(state: GameState) -> bool:
+    """Restart an active timer segment without charging time spent paused."""
+    if state.completed or state.failed or not state.paused:
+        return False
+
+    state.started_at = time.monotonic()
+    state.paused = False
+    state.paused_remaining_seconds = None
+    return True
 
 
 def get_remaining_time(state: GameState) -> int:
+    if state.paused and state.paused_remaining_seconds is not None:
+        return max(0, int(state.paused_remaining_seconds))
     remaining = state.time_limit_seconds - get_elapsed_time(state)
     return max(0, int(remaining))
 
@@ -97,6 +146,9 @@ def request_hint(
 
     if check_time_expiry(state):
         return "time_expired"
+
+    if state.paused:
+        return "paused"
 
     if puzzle_id not in case.puzzles:
         raise ValueError("Puzzle does not exist.")
@@ -133,6 +185,9 @@ def submit_answer(
 
     if check_time_expiry(state):
         return "time_expired"
+
+    if state.paused:
+        return "paused"
     
     if puzzle_id not in case.puzzles:
         raise ValueError("Puzzle does not exist.")

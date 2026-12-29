@@ -18,6 +18,10 @@ __pycache__/
 .coverage
 htmlcov/
 
+# Local CASEFILE progress database
+casefile.sqlite3
+casefile.sqlite3-*
+
 # Streamlit secrets
 .streamlit/secrets.toml
 
